@@ -2074,6 +2074,13 @@ class App(SafeDestroy, tk.Tk):
                                f"{exc}")
 
         self.pipeline.start()
+        if (config.SETTINGS.get("stt", {}) or {}).get("type") == "offline":
+            try:
+                from ..ai import offline
+                offline.warmup(config.SETTINGS.get("stt", {}),
+                               bool(self.bilingual_var.get()))
+            except Exception as exc:            # noqa: BLE001
+                self.logger.info("precaricamento offline saltato: %s", exc)
         self.state_ = "running"
         self.started_mono = time.monotonic()
         self._autostop_deadline = None
@@ -2183,10 +2190,24 @@ class App(SafeDestroy, tk.Tk):
             box, text="Attendi: completamento dei segmenti in corso",
             bg=CARD, fg=MUTED, font=FONT_SMALL)
         self._stop_ovl_msg.pack(pady=(8, 0))
+        ttk.Button(box, text="Salta i segmenti rimasti",
+                   command=self._skip_stop_drain).pack(pady=(14, 0))
         box.place(relx=0.5, rely=0.5, anchor="center")
         ovl.lift()
         self._stop_ovl = ovl
         self._stop_ovl_bar = bar
+
+    def _skip_stop_drain(self) -> None:
+        """Chiusura immediata: scarta i segmenti ancora in coda."""
+        pipe = self.pipeline
+        if pipe is None:
+            return
+        q = pipe.queue.qsize()
+        pipe.abort_drain()
+        self.logger.info("chiusura forzata dall'utente: %d segmenti in coda "
+                         "scartati", q)
+        self._update_stop_overlay(
+            "Attendi: termine del segmento in corso…")
 
     def _update_stop_overlay(self, msg: str) -> None:
         lbl = getattr(self, "_stop_ovl_msg", None)

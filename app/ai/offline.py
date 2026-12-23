@@ -513,6 +513,29 @@ def transcribe(stt: dict, wav_bytes: bytes | None, *,
     return {"language": lang, "italian": it or text, "original": ""}
 
 
+def warmup(stt: dict, bilingual: bool = True) -> None:
+    """Precarica Whisper (e Argos en->it) in background all'avvio sessione.
+
+    Senza, il primo segmento paga il caricamento del modello (large-v3 su
+    GPU: decine di secondi) piu' l'import di Argos (~30 s): la traduzione
+    live sembra "non funzionare" e la chiusura resta ad attendere quel
+    segmento. Qui il costo si paga mentre l'utente parla, non dopo.
+    """
+    def _run() -> None:
+        try:
+            _whisper(_model_name(stt), stt)
+        except Exception as exc:                    # noqa: BLE001
+            log.info("precaricamento Whisper saltato: %s", exc)
+        if not bilingual:
+            return
+        try:
+            _translate_pair("en")
+        except Exception as exc:                    # noqa: BLE001
+            log.info("precaricamento Argos saltato: %s", exc)
+
+    threading.Thread(target=_run, daemon=True, name="offline-warmup").start()
+
+
 def _iso(code: str) -> str | None:
     """Normalizza il codice lingua al formato ISO-639-1 di Whisper."""
     code = (code or "").strip().lower()[:2]

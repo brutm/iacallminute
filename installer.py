@@ -25,7 +25,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "IACallMinute"
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 
 APPDATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / APP_NAME
 
@@ -559,10 +559,30 @@ class InstallerWizard(tk.Tk):
             return
         dst = install_dir / "IACallMinute.exe"
         try:
-            shutil.copy2(src, dst)
+            try:
+                shutil.copy2(src, dst)
+            except PermissionError:
+                # the old exe is probably running: Windows still allows
+                # renaming it, so the new one takes its place and the stale
+                # copy is removed at the next install
+                old = install_dir / "IACallMinute.old.exe"
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+                os.replace(dst, old)
+                shutil.copy2(src, dst)
+                self.after(0, lambda: self._log(
+                    "Previous IACallMinute.exe was in use: renamed to "
+                    "IACallMinute.old.exe. Close the running app and start "
+                    "the new version."))
             self.after(0, lambda: self._log(f"Copied {src} -> {dst}"))
         except Exception as e:
-            self.after(0, lambda: self._log(f"Warning: could not copy exe: {e}"))
+            self.after(0, lambda: self._log(f"ERROR: could not copy exe: {e}"))
+            self.after(0, lambda: messagebox.showerror(
+                "Install failed",
+                f"Could not replace {dst}:\n{e}\n\n"
+                "Close IACallMinute if it is running and retry."))
 
     def _ensure_ffmpeg(self, install_dir: Path):
         if _ffmpeg_present(install_dir):

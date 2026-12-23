@@ -192,6 +192,16 @@ class Pipeline(threading.Thread):
         self._stop_event.set()
         self.join(timeout=timeout)
 
+    def abort_drain(self) -> None:
+        """Rinuncia ai segmenti ancora in coda durante la chiusura.
+
+        Usato dal pulsante «Salta» della schermata di attesa: i segmenti
+        non ancora elaborati vengono scartati, quello eventualmente in
+        inferenza termina da solo.
+        """
+        self._abort.set()
+        self._resume.set()
+
     def _pending_tasks(self) -> int:
         """Segmenti ancora in coda o in lavorazione (0 se tutto finito)."""
         try:
