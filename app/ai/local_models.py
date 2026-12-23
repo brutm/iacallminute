@@ -341,6 +341,11 @@ def download_argos(pair: str, on_progress: Callable[[float, str], None] | None =
 # estratte qui dentro e i wheel cancellati. Cancellabile col progetto.
 CUDA_DLL_DIR = MODELS_DIR / "cuda_dlls"
 _CUDA_SIZE_HINT_MB = 1830      # cublas + cudnn, per l'etichetta della UI
+# wheel PyPI da cui estrarre le DLL (ctranslate2 4.x: CUDA 12 + cuDNN 9)
+_CUDA_WHEELS = (
+    ("nvidia-cublas-cu12", "cublas64_12.dll"),
+    ("nvidia-cudnn-cu12", "cudnn64_9.dll"),
+)
 
 
 def cuda_dll_present() -> bool:
@@ -477,10 +482,22 @@ def _download_cuda_wheel(pkg: str, on_progress, base: float,
     import requests
     resp = requests.get(f"https://pypi.org/pypi/{pkg}/json", timeout=20)
     resp.raise_for_status()
-    files = resp.json().get("urls", [])
-    whl = next((u for u in files
-                if u.get("filename", "").endswith("-py3-none-win_amd64.whl")),
-               None)
+    data = resp.json()
+
+    def _win(files):
+        return next((u for u in files if u.get("filename", "")
+                     .endswith("-py3-none-win_amd64.whl")), None)
+
+    # l'ultima release puo' non avere il wheel Windows (es. cublas 12.9.3):
+    # si ripiega sulla release piu' recente che lo pubblica
+    whl = _win(data.get("urls", []))
+    if whl is None:
+        def _key(v: str):
+            return [int(x) if x.isdigit() else 0 for x in v.split(".")]
+        for ver in sorted(data.get("releases", {}), key=_key, reverse=True):
+            whl = _win(data["releases"][ver])
+            if whl is not None:
+                break
     if whl is None:
         raise RuntimeError(f"nessun wheel Windows per {pkg}")
     url, size = whl["url"], int(whl.get("size") or 0)
