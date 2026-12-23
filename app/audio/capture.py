@@ -88,12 +88,17 @@ class Resampler:
 
     def __init__(self, src_rate: int, dst_rate: int = config.TARGET_RATE):
         self.step = src_rate / dst_rate
+        self.passthrough = src_rate == dst_rate
         self._buf = np.empty(0, dtype=np.float32)
         self._pos = 0.0
 
     def process(self, x: np.ndarray) -> np.ndarray:
         if x.size == 0:
             return np.empty(0, dtype=np.int16)
+        if self.passthrough:
+            # dispositivo gia' a 16 kHz: niente interpolazione
+            return x if x.dtype == np.int16 else np.clip(
+                np.round(x), -32768, 32767).astype(np.int16)
         block = x.astype(np.float32)
         self._buf = np.concatenate([self._buf, block]) if self._buf.size else block
         n = self._buf.size
@@ -314,15 +319,16 @@ class AudioSession:
     def _rms(part: np.ndarray) -> float:
         if not part.size:
             return 0.0
-        return float(np.sqrt(np.mean(part.astype(np.float32) ** 2))) / 32768.0
+        f = part.astype(np.float32)
+        return float(np.sqrt(np.dot(f, f) / f.size)) / 32768.0
 
     def _mix_tick(self, n: int) -> tuple[np.ndarray, float]:
         parts = [s.pop(n) for s in self._sources]
         mixed = parts[0]
         for p in parts[1:]:
-            mixed = np.clip(
-                mixed.astype(np.int32) + p.astype(np.int32), -32768, 32767
-            ).astype(np.int16)
+            acc = np.add(mixed, p, dtype=np.int32)
+            np.clip(acc, -32768, 32767, out=acc)
+            mixed = acc.astype(np.int16)
         self.system_level = self._rms(parts[0]) if parts else 0.0
         self.mic_level = (
             self._rms(parts[1])

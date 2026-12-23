@@ -318,7 +318,12 @@ class Pipeline(threading.Thread):
             })
 
     def _process(self, job: dict) -> None:
-        wav = gemini.build_wav_bytes(job["pcm"].tobytes())
+        pcm = job["pcm"]
+        # il WAV serve solo ai provider remoti: per offline si passa il
+        # PCM e si evita codifica + riparsing a ogni segmento
+        wav = None
+        if self.settings.get("stt", {}).get("type") != "offline":
+            wav = gemini.build_wav_bytes(pcm.tobytes())
         bilingual = bool(job["bilingual"])
         result: dict | None = None
         last_err = ""
@@ -335,7 +340,7 @@ class Pipeline(threading.Thread):
                 parsed = service.transcribe_segment(
                     self.settings, wav,
                     duration=job["duration"], start=job["start"],
-                    bilingual=bilingual,
+                    bilingual=bilingual, pcm=pcm,
                 )
                 result = {
                     "start": job["start"],

@@ -7,6 +7,7 @@ il video compresso.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 import threading
@@ -217,6 +218,9 @@ class ScreenRecorder(threading.Thread):
             "-video_size", f"{w}x{h}", "-framerate", str(self.fps),
             "-i", "-",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+            # x264 da solo occuperebbe tutti i core e rallenterebbe la
+            # trascrizione Whisper su CPU: ne usa una parte
+            "-threads", str(max(1, min(4, (os.cpu_count() or 4) // 4))),
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             str(self.out_path),
         ]

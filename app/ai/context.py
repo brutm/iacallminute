@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 MAX_CHARS = 12000
@@ -103,19 +104,29 @@ def parse_replacements(raw: str) -> list[tuple[str, str]]:
     return rules
 
 
+def _compile_rule(old: str, new: str):
+    pattern = re.escape(old)
+    if old[0].isalnum():
+        pattern = r"\b" + pattern
+    if old[-1].isalnum():
+        pattern += r"\b"
+    return re.compile(pattern, re.IGNORECASE), new
+
+
+@lru_cache(maxsize=16)
+def _compiled_rules(rules: tuple[tuple[str, str], ...]):
+    return [_compile_rule(old, new) for old, new in rules]
+
+
 def apply_replacements(text: str, rules: list[tuple[str, str]]) -> str:
     """Applica le sostituzioni in modo case-insensitive, a parole intere
     quando il termine inizia/finisce con un carattere alfanumerico."""
     if not text or not rules:
         return text
-    for old, new in rules:
-        pattern = re.escape(old)
-        if old[0].isalnum():
-            pattern = r"\b" + pattern
-        if old[-1].isalnum():
-            pattern += r"\b"
-        text = re.sub(pattern, lambda _m, n=new: n, text,
-                      flags=re.IGNORECASE)
+    # le regex vengono compilate una volta per insieme di regole: il
+    # writer della trascrizione live riapplica tutto ogni ~2 s
+    for rx, new in _compiled_rules(tuple(rules)):
+        text = rx.sub(lambda _m, n=new: n, text)
     return text
 
 

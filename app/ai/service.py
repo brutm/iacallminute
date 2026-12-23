@@ -208,11 +208,14 @@ def _session_lang(stt: dict, detected: str | None = None) -> str:
     return "auto"
 
 
-def transcribe_segment(settings: dict, wav_bytes: bytes, *,
+def transcribe_segment(settings: dict, wav_bytes: bytes | None, *,
                        duration: float, start: float,
-                       bilingual: bool) -> dict:
-    """Trascrive un segmento WAV con il provider scelto in settings.
+                       bilingual: bool, pcm=None) -> dict:
+    """Trascrive un segmento con il provider scelto in settings.
 
+    ``wav_bytes`` puo' essere None se ``pcm`` (int16 mono 16 kHz) e'
+    fornito: il provider offline lo usa direttamente, quelli remoti
+    costruiscono il WAV solo quando serve.
     Restituisce {"language", "italian", "original"}.
     """
     stt = settings["stt"]
@@ -223,9 +226,14 @@ def transcribe_segment(settings: dict, wav_bytes: bytes, *,
         from . import offline
         res = offline.transcribe(stt, wav_bytes, duration=duration,
                                  start=start, bilingual=bilingual,
-                                 language=lang)
+                                 language=lang, pcm=pcm)
         _session_lang(stt, res.get("language"))
         return res
+
+    if wav_bytes is None:
+        if pcm is None:
+            raise ProviderError("segmento audio vuoto", 0, False)
+        wav_bytes = gemini.build_wav_bytes(pcm.tobytes())
 
     if typ == "gemini":
         key = config.stt_key(stt)

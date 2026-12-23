@@ -9,6 +9,7 @@ from typing import Any
 import requests
 
 from .. import config
+from . import http
 from .errors import ProviderError as GeminiError  # alias retro-compatibile
 from .errors import net_error_text
 
@@ -37,7 +38,7 @@ def _post(api_key: str, model: str, payload: dict,
           timeout: float | None = None) -> dict:
     url = f"{config.API_BASE}/models/{model}:generateContent"
     try:
-        resp = requests.post(
+        resp = http.post(
             url, params={"key": api_key}, json=payload,
             timeout=timeout or config.REQUEST_TIMEOUT_S,
         )

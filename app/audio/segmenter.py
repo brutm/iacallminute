@@ -42,11 +42,17 @@ class Segmenter:
         n_frames = data.size // FRAME
         consumed = n_frames * FRAME
         self._partial = data[consumed:]
+        if not n_frames:
+            return out
+        # RMS di tutti i frame in un colpo solo (una conversione float32
+        # invece di una per frame)
+        frames = data[:consumed].reshape(n_frames, FRAME).astype(np.float32)
+        rms_all = np.sqrt(np.mean(frames * frames, axis=1))
 
         for i in range(n_frames):
             frame = data[i * FRAME:(i + 1) * FRAME]
             idx = start_index + i * FRAME
-            rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2)))
+            rms = float(rms_all[i])
             if len(self._warm) < WARMUP_FRAMES:
                 # avvio: si impara il rumore di fondo (mediana) prima di
                 # poter aprire un parlato, così un fondo costante non

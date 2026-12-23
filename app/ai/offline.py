@@ -30,7 +30,7 @@ _models_lk = threading.Lock()
 # sessione restava senza trascrizione). Le inferenze vengono serializzate.
 _infer_lk = threading.Lock()
 _tr_lk = threading.Lock()
-_pairs_done: set = set()
+_tr_cache: dict = {}      # codice lingua -> Translation argos (src->it)
 # Modelli su GPU (ctranslate2): crashano all'exit se ancora caricati mentre
 # l'interprete muore (0xC0000409) — vengono liberati mentre e' ancora vivo.
 _exit_clean = False
@@ -232,6 +232,21 @@ def _try_cuda(path):
         return None, str(exc).strip()[:200]
 
 
+def _cpu_threads() -> int:
+    """Thread per l'inferenza CPU: ctranslate2 con 0 usa un default fisso
+    di 4, che su una CPU a 8+ core lascia meta' della macchina ferma.
+    Si usano i core fisici (non i logici: l'hyper-threading rallenta le
+    GEMM) lasciandone uno libero per audio e UI."""
+    try:
+        import psutil
+        phys = psutil.cpu_count(logical=False) or 0
+    except Exception:                   # noqa: BLE001
+        phys = 0
+    if not phys:
+        phys = max(1, (os.cpu_count() or 4) // 2)
+    return max(2, min(16, phys - 1)) if phys > 2 else max(1, phys)
+
+
 def _whisper(name: str, stt: dict | None = None):
     global _active_dev
     dev = wanted_device(stt or {})
@@ -289,7 +304,8 @@ def _whisper(name: str, stt: dict | None = None):
                 _active_dev = "CPU"
                 try:
                     m = WhisperModel(str(path), device="cpu",
-                                     compute_type="int8")
+                                     compute_type="int8",
+                                     cpu_threads=_cpu_threads())
                 except Exception as exc:            # noqa: BLE001
                     raise ProviderError(
                         f"modello Whisper '{name}' non caricato: {exc}",
@@ -325,6 +341,60 @@ def _wav_f32(wav_bytes: bytes) -> np.ndarray:
                       np.arange(len(a), dtype=np.float64), a)
         a = a.astype(np.float32)
     return np.ascontiguousarray(a)
+
+
+def _pcm_f32(pcm: np.ndarray) -> np.ndarray:
+    """PCM int16 mono 16 kHz (gia' nel formato della pipeline) -> float32.
+    Evita il giro inutile int16 -> WAV in memoria -> parse -> float32."""
+    if pcm.dtype == np.int16:
+        return np.ascontiguousarray(pcm.astype(np.float32) / 32768.0)
+    return np.ascontiguousarray(pcm.astype(np.float32))
+
+
+def _translate_pair(src: str):
+    """Oggetto Translation src->it (cache per sessione) oppure None."""
+    mods = _argos_setup()
+    if mods is None:
+        return None
+    argos_pkg, argos_tr = mods
+    with _tr_lk:
+        cached = _tr_cache.get(src)
+        if cached is not None:
+            return cached
+        have = {l.code for l in argos_tr.get_installed_languages()}
+        if src not in have:
+            try:
+                argos_pkg.update_package_index()
+                cand = next(
+                    (p for p in argos_pkg.get_available_packages()
+                     if p.from_code == src and p.to_code == "it"),
+                    None)
+                if cand is None:
+                    log.info("nessun pacchetto traduzione %s->it", src)
+                    return None
+                argos_pkg.install_from_path(cand.download())
+                log.info("pacchetto traduzione %s->it installato", src)
+            except Exception as exc:
+                # non si memorizza nulla: la prossima chiamata riprova
+                log.warning("installazione traduzione %s->it fallita: %s",
+                            src, exc)
+                return None
+            # argos memorizza l'elenco lingue con lru_cache: senza lo
+            # svuotamento il pacchetto appena installato resta invisibile
+            # fino al riavvio e la traduzione tornava sempre vuota
+            try:
+                argos_tr.get_installed_languages.cache_clear()
+            except Exception:                 # noqa: BLE001
+                pass
+        langs = argos_tr.get_installed_languages()
+        from_l = next((l for l in langs if l.code == src), None)
+        to_l = next((l for l in langs if l.code == "it"), None)
+        if from_l is None or to_l is None:
+            return None
+        tr = from_l.get_translation(to_l)
+        if tr is not None:
+            _tr_cache[src] = tr
+        return tr
 
 
 def _argos_setup():
@@ -373,59 +443,35 @@ def _translate(text: str, src: str) -> str:
     src = (src or "").strip().lower()[:2]
     if not text or src in ("", "it"):
         return ""
-    mods = _argos_setup()
-    if mods is None:
-        return ""
-    argos_pkg, argos_tr = mods
-    pair = (src, "it")
     try:
-        with _tr_lk:
-            if pair not in _pairs_done:
-                have = {l.code for l in argos_tr.get_installed_languages()}
-                if src not in have:
-                    try:
-                        argos_pkg.update_package_index()
-                        cand = next(
-                            (p for p in argos_pkg.get_available_packages()
-                             if p.from_code == src and p.to_code == "it"),
-                            None)
-                        if cand is None:
-                            log.info("nessun pacchetto traduzione %s->it", src)
-                            return ""
-                        argos_pkg.install_from_path(cand.download())
-                        log.info("pacchetto traduzione %s->it installato", src)
-                    except Exception as exc:
-                        # non marcare come fatto: la prossima chiamata
-                        # riprova l'installazione
-                        log.warning(
-                            "installazione traduzione %s->it fallita: %s",
-                            src, exc)
-                        return ""
-                _pairs_done.add(pair)
-        langs = argos_tr.get_installed_languages()
-        from_l = next((l for l in langs if l.code == src), None)
-        to_l = next((l for l in langs if l.code == "it"), None)
-        if from_l is None or to_l is None:
+        tr = _translate_pair(src)
+        if tr is None:
             return ""
-        out = from_l.get_translation(to_l).translate(text)
+        out = tr.translate(text)
         return (out or "").strip()
     except Exception as exc:
         log.warning("traduzione offline fallita: %s", exc)
         return ""
 
 
-def transcribe(stt: dict, wav_bytes: bytes, *,
+def transcribe(stt: dict, wav_bytes: bytes | None, *,
                duration: float, start: float, bilingual: bool,
-               language: str = "auto") -> dict:
+               language: str = "auto",
+               pcm: np.ndarray | None = None) -> dict:
     """Trascrive con Whisper locale; traduce in italiano con Argos.
 
     ``language``: "auto" (rilevamento) oppure codice ISO forzato (es. "it"):
     con la lingua forzata Whisper non puo' sbagliare riconoscimento (il
     parlato italiano etichettato "es" veniva poi tradotto in spagnolo).
+    ``pcm``: int16 mono 16 kHz gia' pronto (la pipeline lo passa cosi' e
+    salta la codifica WAV); ``wav_bytes`` resta per gli altri chiamanti.
     """
     name = _model_name(stt)
     model = _whisper(name, stt)
-    audio = _wav_f32(wav_bytes)
+    if pcm is not None:
+        audio = _pcm_f32(pcm)
+    else:
+        audio = _wav_f32(wav_bytes or b"")
     if not len(audio):
         return {"language": "", "italian": "", "original": ""}
     forced = (language or "auto").strip().lower()
@@ -437,7 +483,10 @@ def transcribe(stt: dict, wav_bytes: bytes, *,
                 language=None if forced in ("", "auto")
                 else _iso(forced),
                 vad_filter=True, beam_size=1,
-                condition_on_previous_text=False)
+                condition_on_previous_text=False,
+                # i timestamp per segmento non servono (l'inizio lo da' il
+                # VAD della cattura): senza, il decoder genera meno token
+                without_timestamps=True)
             text = " ".join(s.text.strip() for s in segments).strip()
             lang = (info.language or "").strip()
     except Exception as exc:                        # noqa: BLE001

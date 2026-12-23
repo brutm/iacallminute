@@ -16,6 +16,7 @@ import logging
 import requests
 
 from .. import config
+from . import http
 from .errors import ProviderError, net_error_text
 
 log = logging.getLogger("iacm.openai")
@@ -83,8 +84,8 @@ def chat_text(cfg: dict, system: str, user_text: str,
         ],
     }
     try:
-        resp = requests.post(url, headers=_headers(cfg), json=payload,
-                             timeout=timeout or config.GENERATE_TIMEOUT_S)
+        resp = http.post(url, headers=_headers(cfg), json=payload,
+                         timeout=timeout or config.GENERATE_TIMEOUT_S)
     except requests.RequestException as exc:
         raise ProviderError(net_error_text(exc), 0, True) from exc
     if resp.status_code != 200:
@@ -127,8 +128,8 @@ def transcribe_audio(cfg: dict, wav_bytes: bytes,
     if language and language != "auto":
         data["language"] = language     # ISO-639-1: evita misdetection
     try:
-        resp = requests.post(url, headers=_headers(cfg), files=files,
-                             data=data, timeout=config.REQUEST_TIMEOUT_S)
+        resp = http.post(url, headers=_headers(cfg), files=files,
+                         data=data, timeout=config.REQUEST_TIMEOUT_S)
     except requests.RequestException as exc:
         raise ProviderError(net_error_text(exc), 0, True) from exc
     if resp.status_code != 200:

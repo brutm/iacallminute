@@ -23,6 +23,7 @@ from pathlib import Path
 import requests
 
 from .. import config
+from . import http
 from .errors import ProviderError, net_error_text
 
 log = logging.getLogger("iacm.copilot")
@@ -210,8 +211,8 @@ def chat_text(cfg: dict, system: str, user_text: str,
         ],
     }
     try:
-        resp = requests.post(_API_URL, headers=headers, json=payload,
-                             timeout=timeout or config.GENERATE_TIMEOUT_S)
+        resp = http.post(_API_URL, headers=headers, json=payload,
+                         timeout=timeout or config.GENERATE_TIMEOUT_S)
     except requests.RequestException as exc:
         raise ProviderError(net_error_text(exc), 0, True) from exc
     if resp.status_code == 400 and "not supported" in resp.text.lower() \
@@ -222,8 +223,8 @@ def chat_text(cfg: dict, system: str, user_text: str,
                     model, DEFAULT_MODEL)
         payload["model"] = DEFAULT_MODEL
         try:
-            resp = requests.post(_API_URL, headers=headers, json=payload,
-                                 timeout=timeout or config.GENERATE_TIMEOUT_S)
+            resp = http.post(_API_URL, headers=headers, json=payload,
+                             timeout=timeout or config.GENERATE_TIMEOUT_S)
         except requests.RequestException as exc:
             raise ProviderError(net_error_text(exc), 0, True) from exc
     if resp.status_code == 401:
@@ -233,8 +234,8 @@ def chat_text(cfg: dict, system: str, user_text: str,
         tok = _ensure_token()
         headers["Authorization"] = f"Bearer {tok}"
         try:
-            resp = requests.post(_API_URL, headers=headers, json=payload,
-                                 timeout=timeout or config.GENERATE_TIMEOUT_S)
+            resp = http.post(_API_URL, headers=headers, json=payload,
+                             timeout=timeout or config.GENERATE_TIMEOUT_S)
         except requests.RequestException as exc:
             raise ProviderError(net_error_text(exc), 0, True) from exc
     if resp.status_code != 200:
